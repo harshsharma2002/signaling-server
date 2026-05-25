@@ -7,6 +7,9 @@ import { registerRoomHandlers } from "./handlers/room";
 import { registerSignalingHandlers } from "./handlers/signaling";
 import { registerControlHandlers } from "./handlers/controls";
 import { resolveIdentity } from "./lib/identity";
+import { connectMongo } from "./lib/mongo";
+import { registerChatHandlers } from "./handlers/chat";
+
 dotenv.config();
 
 const httpServer = createServer();
@@ -21,6 +24,7 @@ const io = new Server(httpServer, {
         credentials: true,
     },
 });
+
 console.log(process.env.ALLOWED_ORIGIN);
 console.log(process.env.PORT);
 // Middleware — runs before every connection is accepted
@@ -50,19 +54,29 @@ io.use(async (socket, next) => {
     }
 });
 
-io.on("connection", (socket) => {
-    console.log(`Socket connected: ${socket.id}`);
+async function main() {
+    await connectMongo();
 
-    registerRoomHandlers(io, socket);
-    registerSignalingHandlers(io, socket);
-    registerControlHandlers(io, socket);
+    io.on("connection", (socket) => {
+        console.log(`Socket connected: ${socket.id}`);
 
-    socket.on("disconnect", () => {
-        console.log(`Socket disconnected: ${socket.id}`);
+        registerRoomHandlers(io, socket);
+        registerChatHandlers(io, socket);
+        registerSignalingHandlers(io, socket);
+        registerControlHandlers(io, socket);
+
+        socket.on("disconnect", () => {
+            console.log(`Socket disconnected: ${socket.id}`);
+        });
     });
-});
 
-const PORT = process.env.PORT ?? 3001;
-httpServer.listen(PORT, () => {
-    console.log(`Socket server running on port ${PORT}`);
+    const PORT = process.env.PORT ?? 3001;
+    httpServer.listen(PORT, () => {
+        console.log(`Socket server running on port ${PORT}`);
+    });
+}
+
+main().catch((err) => {
+    console.error("Failed to start server:", err);
+    process.exit(1);
 });

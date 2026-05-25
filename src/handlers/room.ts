@@ -1,15 +1,14 @@
-// socket-server/handlers/room.ts
 import type { Server, Socket } from "socket.io";
 import { roomState } from "../lib/roomState";
+import { getRoomHistory } from "../lib/messageStore"; // ← new import
 import { Pool } from "pg";
 import * as dotenv from "dotenv";
 
 dotenv.config();
 
-// socket-server/handlers/room.ts
 const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false }, // ← required for Neon
+    ssl: { rejectUnauthorized: false },
 });
 
 export function registerRoomHandlers(io: Server, socket: Socket) {
@@ -17,11 +16,13 @@ export function registerRoomHandlers(io: Server, socket: Socket) {
         try {
             const identity = socket.data.identity;
 
+            // ← add chat_expiry_days to the SELECT
             const result = await pool.query(
-                `SELECT id, creator_user_id, creator_guest_id
+                `SELECT id, creator_user_id, creator_guest_id, chat_expiry_days
          FROM rooms WHERE id = $1 AND is_active = true`,
                 [roomId],
             );
+
             if (result.rows.length === 0) {
                 socket.emit("room:error", {
                     message: "Room not found or has ended",
@@ -36,6 +37,9 @@ export function registerRoomHandlers(io: Server, socket: Socket) {
                     room.creator_guest_id === identity.guestId);
 
             const existingParticipants = roomState.getParticipants(roomId);
+
+            // ← pass chatExpiryDays on first creation; ignored on subsequent joins
+            roomState.getOrCreateRoom(roomId, room.chat_expiry_days ?? 7);
 
             roomState.addParticipant(roomId, {
                 socketId: socket.id,
@@ -60,7 +64,16 @@ export function registerRoomHandlers(io: Server, socket: Socket) {
                 isCreator,
             });
 
-            // This is the critical emit — existing participants need this to prepare for the offer
+            // ← send chat history only to the joining socket
+            getRoomHistory(roomId)
+                .then((history) => socket.emit("chat:history", history))
+                .catch((err) =>
+                    console.error(
+                        "[room:join] chat history fetch failed:",
+                        err,
+                    ),
+                );
+
             socket.to(roomId).emit("room:participant-joined", {
                 socketId: socket.id,
                 displayName: identity.displayName,
@@ -68,7 +81,6 @@ export function registerRoomHandlers(io: Server, socket: Socket) {
                 isCreator,
             });
 
-            // DB update is non-critical — don't let it crash the handler
             pool.query(
                 `UPDATE room_participants SET joined_at = NOW()
          WHERE room_id = $1 AND (user_id = $2 OR guest_id = $3)

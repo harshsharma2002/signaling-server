@@ -1,69 +1,81 @@
 // socket-server/lib/roomState.ts
 
 export type Participant = {
-  socketId: string
-  userId: string | null      // null for guests
-  guestId: string | null
-  displayName: string
-  isMuted: boolean           // server-authoritative mute state
-  isCreator: boolean
-}
+    socketId: string;
+    userId: string | null;
+    guestId: string | null;
+    displayName: string;
+    isMuted: boolean;
+    isCreator: boolean;
+};
 
 type Room = {
-  roomId: string
-  participants: Map<string, Participant>  // socketId → Participant
-}
+    roomId: string;
+    participants: Map<string, Participant>;
+    chatExpiryDays: number; // ← new
+};
 
-// roomId → Room
-const rooms = new Map<string, Room>()
+const rooms = new Map<string, Room>();
 
 export const roomState = {
-  getRoom(roomId: string): Room | undefined {
-    return rooms.get(roomId)
-  },
+    getRoom(roomId: string): Room | undefined {
+        return rooms.get(roomId);
+    },
 
-  getOrCreateRoom(roomId: string): Room {
-    if (!rooms.has(roomId)) {
-      rooms.set(roomId, { roomId, participants: new Map() })
-    }
-    return rooms.get(roomId)!
-  },
+    // ← accepts chatExpiryDays on first creation; ignored on subsequent calls
+    getOrCreateRoom(roomId: string, chatExpiryDays = 7): Room {
+        if (!rooms.has(roomId)) {
+            rooms.set(roomId, {
+                roomId,
+                participants: new Map(),
+                chatExpiryDays,
+            });
+        }
+        return rooms.get(roomId)!;
+    },
 
-  addParticipant(roomId: string, participant: Participant): void {
-    const room = this.getOrCreateRoom(roomId)
-    room.participants.set(participant.socketId, participant)
-  },
+    // ← new: read chatExpiryDays for use in chat handler
+    getChatExpiryDays(roomId: string): number {
+        return rooms.get(roomId)?.chatExpiryDays ?? 7;
+    },
 
-  removeParticipant(roomId: string, socketId: string): Participant | undefined {
-    const room = rooms.get(roomId)
-    if (!room) return undefined
-    const participant = room.participants.get(socketId)
-    room.participants.delete(socketId)
-    // clean up empty rooms from memory
-    if (room.participants.size === 0) {
-      rooms.delete(roomId)
-    }
-    return participant
-  },
+    addParticipant(roomId: string, participant: Participant): void {
+        const room = this.getOrCreateRoom(roomId);
+        room.participants.set(participant.socketId, participant);
+    },
 
-  getParticipants(roomId: string): Participant[] {
-    const room = rooms.get(roomId)
-    if (!room) return []
-    return Array.from(room.participants.values())
-  },
+    removeParticipant(
+        roomId: string,
+        socketId: string,
+    ): Participant | undefined {
+        const room = rooms.get(roomId);
+        if (!room) return undefined;
+        const participant = room.participants.get(socketId);
+        room.participants.delete(socketId);
+        if (room.participants.size === 0) {
+            rooms.delete(roomId);
+        }
+        return participant;
+    },
 
-  setMuted(roomId: string, socketId: string, muted: boolean): boolean {
-    const room = rooms.get(roomId)
-    if (!room) return false
-    const participant = room.participants.get(socketId)
-    if (!participant) return false
-    participant.isMuted = muted
-    return true
-  },
+    getParticipants(roomId: string): Participant[] {
+        const room = rooms.get(roomId);
+        if (!room) return [];
+        return Array.from(room.participants.values());
+    },
 
-  isCreator(roomId: string, socketId: string): boolean {
-    const room = rooms.get(roomId)
-    if (!room) return false
-    return room.participants.get(socketId)?.isCreator ?? false
-  },
-}
+    setMuted(roomId: string, socketId: string, muted: boolean): boolean {
+        const room = rooms.get(roomId);
+        if (!room) return false;
+        const participant = room.participants.get(socketId);
+        if (!participant) return false;
+        participant.isMuted = muted;
+        return true;
+    },
+
+    isCreator(roomId: string, socketId: string): boolean {
+        const room = rooms.get(roomId);
+        if (!room) return false;
+        return room.participants.get(socketId)?.isCreator ?? false;
+    },
+};
