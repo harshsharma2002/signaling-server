@@ -66,7 +66,14 @@ export function registerRoomHandlers(io: Server, socket: Socket) {
 
             // ← send chat history only to the joining socket
             getRoomHistory(roomId)
-                .then((history) => socket.emit("chat:history", history))
+                .then((history) => {
+                    const currentUserId = identity.userId ?? identity.guestId;
+                    const historyWithSelf = history.map((msg) => ({
+                        ...msg,
+                        isSelf: msg.senderId === currentUserId,
+                    }));
+                    socket.emit("chat:history", historyWithSelf);
+                })
                 .catch((err) =>
                     console.error(
                         "[room:join] chat history fetch failed:",
